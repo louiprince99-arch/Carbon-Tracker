@@ -275,6 +275,8 @@ select.inp{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .seg button{min-height:40px;padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:700;font-size:14px;color:var(--ink)}
 .seg button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;font-weight:700;font-size:15px}
+.moneysw{margin-top:14px;padding:8px 14px;box-shadow:none;font-size:14.5px}
+.moneysw small{display:block;font-weight:400;font-size:12.5px;color:var(--muted)}
 .switch input{appearance:none;-webkit-appearance:none;width:48px;height:28px;border-radius:999px;background:var(--surface-3);border:1px solid var(--line);position:relative;flex:none;cursor:pointer;transition:background .15s}
 .switch input::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}
 .switch input:checked{background:var(--accent);border-color:var(--accent)}
@@ -2043,7 +2045,9 @@ function renderToday() {
   const gap = c.total - HEALTHY;
   const gapLine = gap <= 0 ? 'Within the healthy range of 6.8 kg a day or less.' : `Healthy is 6.8 kg or less a day, so you're ${fmtKg(gap)} over.`;
   const moneyBit = S.profile.money.include && c.money > 0.005 ? ` Includes ${fmtKg(c.money)} from your money.` : '';
-  return `${exampleBanner()}${setupBanner()}
+  const mOn = !!S.profile.money.include, mKg = c.moneyParts.reduce((s, m) => s + m.kg, 0);
+  const mRow = `<label class="switch card moneysw" for="money-sw"><span>Include money in rating<small>${c.moneyParts.length ? `Bank, savings and pension: ${fmtKg(mKg)} a day` : 'Add your bank and pension in Profile'}</small></span><input type="checkbox" id="money-sw" data-act="money-toggle" ${mOn ? 'checked' : ''}></label>`;
+  return `${exampleBanner()}${setupBanner()}${mRow}
   <section class="card hero" aria-labelledby="hero-h">
     <div class="hero-top"><span class="eyebrow" id="hero-h">${fmtDayFull(k)}</span><span class="pill ${c.logged ? '' : 'pill-est'}">${c.logged ? 'Logged' : before ? 'Before you started' : 'Estimated from your usual day'}</span></div>
     <div class="hero-row">
@@ -2869,6 +2873,11 @@ document.addEventListener('click', async ev => {
       else if (w === 'digital') openSheet({ kind: 'online' });
       else if (w === 'money') { S.view = 'profile'; render(); setTimeout(() => { const el = $('#pf-money-inc'); if (el) el.scrollIntoView({ block: 'center' }); }, 30); }
       break;
+    }
+    case 'money-toggle': {
+      S.profile.money.include = !S.profile.money.include;
+      if (S.example) bump(); else Store.saveProfile();
+      render(); toast(S.profile.money.include ? 'Money now counts in your rating' : 'Money left out of your rating'); break;
     }
     case 'challenge': {
       const fromImp = val('data-go') === 'today' || S.view === 'improve';
