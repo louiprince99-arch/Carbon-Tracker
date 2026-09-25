@@ -1856,46 +1856,39 @@ Cloud = {
         <p class="small muted" data-sync>${esc(this.statusText())}</p>
         <div class="row"><button class="btn btn-sm" data-act="cloud-sync">Sync now</button><button class="btn btn-sm" data-act="cloud-signout">Sign out</button></div></div>`;
     }
-    const sent = !!this.pendingEmail;
     return `<div class="subsec card" id="account"><h3>Sync across devices</h3>
-      <p class="small">Sign in with your email to keep your daybook on every device. We'll email you a code; there's no password.</p>
-      <div class="field"><label for="cl-email">Email</label><input class="inp" id="cl-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" value="${esc(this.pendingEmail)}" placeholder="you@example.com"></div>
-      ${sent ? `<div class="field"><label for="cl-code">Code from the email</label><input class="inp num" id="cl-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"><span class="hint">Sent to ${esc(this.pendingEmail)}. Check spam if it hasn't arrived in a minute.</span></div>` : ''}
-      <div class="row">${sent ? '<button class="btn btn-primary btn-sm" data-act="cloud-verify">Sign in</button><button class="btn btn-sm" data-act="cloud-send">Send a new code</button>' : '<button class="btn btn-primary btn-sm" data-act="cloud-send">Email me a code</button>'}</div>
+      <p class="small">Sign in to keep your daybook on every device. First time here? Pick a password and tap Create account.</p>
+      <div class="field"><label for="cl-email">Email</label><input class="inp" id="cl-email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" value="${esc(this.pendingEmail)}" placeholder="you@example.com"></div>
+      <div class="field"><label for="cl-pass">Password</label><input class="inp" id="cl-pass" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters"></div>
+      <div class="row"><button class="btn btn-primary btn-sm" data-act="cloud-signin">Sign in</button><button class="btn btn-sm" data-act="cloud-signup">Create account</button></div>
       <p class="small" role="alert" id="cl-msg">${esc(this.msg)}</p></div>`;
   },
   async handle(act) {
     const msg = m => { this.msg = m; const el = $('#cl-msg'); if (el) el.textContent = m; };
     if (act === 'cloud-go') { S.view = 'profile'; render(); setTimeout(() => { const a = $('#account'); if (a) a.scrollIntoView({ block: 'start' }); const e = $('#cl-email'); if (e) e.focus({ preventScroll: true }); }, 40); return true; }
-    if (act === 'cloud-send') {
-      const email = String(($('#cl-email') || {}).value || this.pendingEmail || '').trim();
+    if (act === 'cloud-signin' || act === 'cloud-signup') {
+      const email = String(($('#cl-email') || {}).value || '').trim(), password = String(($('#cl-pass') || {}).value || '');
+      this.pendingEmail = email;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { msg('Enter a valid email address.'); return true; }
-      msg('Sending…');
+      if (password.length < 8) { msg('Use a password of at least 8 characters.'); return true; }
+      const up = act === 'cloud-signup';
+      msg(up ? 'Creating your account…' : 'Signing in…');
       try {
-        const { error } = await this.sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+        const { data, error } = up ? await this.sb.auth.signUp({ email, password }) : await this.sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        this.pendingEmail = email; this.msg = ''; render();
-        setTimeout(() => { const c = $('#cl-code'); if (c) c.focus(); }, 60);
-        toast('Code sent');
+        if (up && !(data && data.session)) { msg('Account created, but Supabase wants email confirmation. Turn off "Confirm email" in Supabase, then tap Sign in.'); return true; }
+        this.pendingEmail = ''; this.msg = '';
+        toast(up ? 'Account created. Syncing your daybook.' : 'Signed in. Syncing your daybook.');
+        render();
       } catch (e) {
         const m = String((e && e.message) || '');
-        msg(/rate|seconds|too many/i.test(m) ? 'Too many codes. Wait a minute, then try again.'
-          : /not authorized/i.test(m) ? "Sign-in emails aren't set up for this address yet. (App owner: add custom SMTP in Supabase.)"
-          : netErr(m) ? "Couldn't reach the server. Check your connection." : `Couldn't send the code. ${m}`);
+        msg(netErr(m) ? "Couldn't reach the server. Check your connection."
+          : /invalid login/i.test(m) ? "Email or password doesn't match. New here? Tap Create account."
+          : /already registered|already exists/i.test(m) ? 'That email already has an account. Tap Sign in.'
+          : /not confirmed/i.test(m) ? 'Turn off "Confirm email" in Supabase, then try again.'
+          : /rate|too many/i.test(m) ? 'Too many tries. Wait a minute, then try again.'
+          : `Couldn't sign in. ${m}`);
       }
-      return true;
-    }
-    if (act === 'cloud-verify') {
-      const code = String(($('#cl-code') || {}).value || '').replace(/\s/g, '');
-      if (!/^\d{6,10}$/.test(code)) { msg('Enter the code from the email.'); return true; }
-      msg('Checking…');
-      try {
-        const { error } = await this.sb.auth.verifyOtp({ email: this.pendingEmail, token: code, type: 'email' });
-        if (error) throw error;
-        this.pendingEmail = ''; this.msg = '';
-        toast('Signed in. Syncing your daybook.');
-        render();
-      } catch (e) { msg(netErr(e && e.message) ? "Couldn't reach the server. Check your connection." : "That code didn't work. Check it, or send a new one."); }
       return true;
     }
     if (act === 'cloud-sync') {
