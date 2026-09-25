@@ -731,7 +731,7 @@ function fmtDay(k) {
 function fmtDayFull(k) { const d = dateOf(k); return `${DOWL[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; }
 function fmtDayShort(k) { const d = dateOf(k); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = v => { const n = parseFloat(String(v ?? '').replace(/[£,\s]/g, '')); return isFinite(n) ? n : 0; };
+const num = v => { const t = String(v ?? '').replace(/[£,\s]/g, ''), m = /^(-?[\d.]+)([km])$/i.exec(t); const n = m ? parseFloat(m[1]) * (m[2].toLowerCase() === 'k' ? 1e3 : 1e6) : parseFloat(t); return isFinite(n) ? n : 0; };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -1115,15 +1115,15 @@ function buildActions(sum) {
   const p = S.profile, A = [], u = p.units, avg = sum.avg;
   const add = a => { if (a && a.perYear > 0.05) { a.perDay = a.perYear / 365; A.push(a); } };
 
-  // Money
-  if (p.money.include) {
+  // Money (offered even when it's not in the rating)
+  {
     let perYear = 0, cur = 0; const names = [];
     for (const a of p.money.accounts || []) {
       const t = bankT(a), amt = num(a.amount);
       if (amt > 0 && t > 0.03) { perYear += amt * (t - TIERS.ethical.t); cur += amt * t; names.push(`${fmtMoney(amt)} with ${bankName(a)}`); }
     }
     if (perYear > 0) add({
-      id: 'bank', group: 'bank', cat: 'money', kind: 'switch', effort: 'One-off switch', perYear,
+      id: 'bank', group: 'bank', cat: 'money', offRating: !p.money.include, kind: 'switch', effort: 'One-off switch', perYear,
       title: 'Move your money to a low-carbon bank',
       why: `${names.join(' and ')} is linked to about ${fmtYear(cur)} of financed emissions. A fossil-free bank would cut that to about ${fmtYear(cur - perYear)}.`,
       steps: ['Pick a provider rated low-carbon, such as Triodos, Ecology Building Society, Nationwide or the Co-operative Bank.', 'Use the Current Account Switch Service. It moves your payments and closes the old account in 7 working days.', 'Move savings too, as they usually hold most of the balance.', 'Check FSCS protection and rates before you move. This is information, not financial advice.'],
@@ -1131,7 +1131,7 @@ function buildActions(sum) {
     for (const key of ['pension', 'invest']) {
       const f = p.money[key], t = (FUNDS[f && f.fund] || FUNDS.standard).t, amt = num(f && f.amount);
       if (amt > 0 && t > FUNDS.paris.t) add({
-        id: key, group: key, cat: 'money', kind: 'switch', effort: 'One-off switch', perYear: amt * (t - FUNDS.paris.t),
+        id: key, group: key, cat: 'money', offRating: !p.money.include, kind: 'switch', effort: 'One-off switch', perYear: amt * (t - FUNDS.paris.t),
         title: key === 'pension' ? 'Switch your pension to a Paris-aligned fund' : 'Move investments to a Paris-aligned fund',
         why: `${fmtMoney(amt)} in a ${FUNDS[f.fund].l.toLowerCase()} is linked to about ${fmtYear(amt * t)}. Paris-aligned funds must be at least 50% lower in carbon intensity.`,
         steps: ['Log in to your provider and look for a climate, sustainable or Paris-aligned fund.', 'Compare fees and risk, then switch fund. You usually keep the same provider.', 'Make My Money Matter publishes provider rankings if yours has no green option.'],
@@ -1277,7 +1277,7 @@ function buildActions(sum) {
 }
 function buildPlan(sum, acts) {
   const start = sum.avg.total; let cur = start; const steps = [], used = new Set();
-  const cands = acts.filter(a => a.kind !== 'small').slice().sort((a, b) => b.perDay - a.perDay);
+  const cands = acts.filter(a => a.kind !== 'small' && !a.offRating).slice().sort((a, b) => b.perDay - a.perDay);
   for (const a of cands) {
     if (cur <= HEALTHY) break;
     if (used.has(a.group)) continue;
@@ -1423,13 +1423,13 @@ function daySavedKg(k) { return daySavings(k).reduce((s, e) => s + e.kg, 0); }
    ========================================================= */
 function defaultProfile() {
   return {
-    v: 1, createdAt: todayKey(), setupDone: false, units: 'mi',
+    v: 1, moneyV: 2, createdAt: todayKey(), setupDone: false, units: 'mi',
     household: 2, heating: 'gas', energyLevel: 'medium',
     custom: { gasKwh: 9500, elecKwh: 2500, oilL: 920, lpgL: 1310 },
     car: { has: false, name: '', fuel: 'petrol', size: 'medium', mpg: null, miPerKwh: null, dailyMiles: 0, days: 'weekdays' },
     diet: 'medium', beef: 'herd', milk: 'dairy',
     digital: { aiQuick: 10, aiLong: 0, aiImage: 0, aiVideo: 0, emailShort: 10, emailLong: 0, newsletters: 15, spam: 20, screenHours: 3 },
-    money: { include: true, accounts: [], pension: { amount: 0, fund: 'standard' }, invest: { amount: 0, fund: 'standard' } },
+    money: { include: false, accounts: [], pension: { amount: 0, fund: 'standard' }, invest: { amount: 0, fund: 'standard' } },
     start: null, usualLog: [],
   };
 }
@@ -1446,6 +1446,7 @@ function migrateProfile(p) {
   if (!validKey(out.createdAt)) out.createdAt = todayKey();
   if (!out.start || typeof out.start !== 'object' || !validKey(out.start.date)) out.start = null;
   out.usualLog = Array.isArray(out.usualLog) ? out.usualLog.filter(x => x && validKey(x.date) && isFinite(x.kg)) : [];
+  if (out.moneyV !== 2) { out.money.include = false; out.moneyV = 2; } // money no longer counts in the rating by default
   if (!DIETS[out.diet]) out.diet = 'medium';
   if (!HEATING[out.heating]) out.heating = 'gas';
   return out;
@@ -2005,7 +2006,8 @@ function renderLedger(c) {
     let ls = c.lines.filter(l => l.cat === cat.id);
     if (cat.id === 'money' && !S.profile.money.include) {
       if (!c.moneyParts.length) continue;
-      html += `<div class="lgroup"><div class="lghead">${ICON.money}Money<span class="sub">not counted</span></div><p class="lnote">Money is switched off in Profile, so your bank and pension aren't in the total.</p></div>`;
+      const mkg = c.moneyParts.reduce((s, m) => s + m.kg, 0);
+      html += `<div class="lgroup"><div class="lghead">${ICON.money}Money<span class="sub">${fmtKg(mkg)}, not rated</span></div><p class="lnote">Your bank, savings and pension are linked to about ${fmtKg(mkg)} a day. It's shown separately and not in your rating, because the UK average and the 1.5 °C budgets it's measured against leave financed emissions out. You can count it in Profile.</p></div>`;
       continue;
     }
     if (!ls.length) continue;
@@ -2071,7 +2073,7 @@ function renderImprove() {
   const big = acts.filter(a => a.kind !== 'small');
   const small = acts.filter(a => a.kind === 'small');
   const lever = a => `<article class="card lever">
-      <div class="lever-top"><h3>${a.title}</h3><div class="save"><b>−${fmtYear(a.perYear).replace(' a year', '')}</b><span>a year</span></div></div>
+      <div class="lever-top"><h3>${a.title}</h3><div class="save"><b>−${fmtYear(a.perYear).replace(' a year', '')}</b><span>${a.offRating ? 'a year, not rated' : 'a year'}</span></div></div>
       <p class="why">${a.why}</p>
       <details><summary>How to do it</summary><ol>${a.steps.map(s => `<li>${s}</li>`).join('')}</ol></details>
       <div class="lever-foot"><span class="effort">${a.effort}</span><span class="catlab">${catIcon(a.cat)}${CAT_BY_ID[a.cat].l}</span>
@@ -2257,7 +2259,7 @@ function previewFor(what) {
   if (what === 'car') { if (!p.car.has) return 'No car counted.'; const km = num(p.car.dailyMiles) * KM_PER_MI, f = carFactor(profileCarSpec(p)); return `${nf(f * 1000)} g per km. Usual drive: <b>${fmtKg(km * f)}</b> on ${p.car.days === 'every' ? 'every day' : 'weekdays'}.`; }
   if (what === 'food') return `Usual day of food and drink: <b>${fmtKg(DIETS[p.diet].kg)}</b>.`;
   if (what === 'digital') { const c = computeDay(k, p, { date: k, entries: [] }); return `Usual day online: <b>${fmtKg(c.byCat.digital)}</b>.`; }
-  if (what === 'money') { const mp = moneyParts(p), kg = mp.reduce((s, m) => s + m.kg, 0); return mp.length ? `Money: <b>${fmtKg(kg)}</b> a day, ${fmtYear(kg * 365)}${p.money.include ? '' : ', not counted in your total'}.` : 'No accounts added.'; }
+  if (what === 'money') { const mp = moneyParts(p), kg = mp.reduce((s, m) => s + m.kg, 0); return mp.length ? `Money: <b>${fmtKg(kg)}</b> a day, ${fmtYear(kg * 365)}${p.money.include ? '' : ', shown separately, not in your rating'}.` : 'No accounts added.'; }
   return '';
 }
 function updatePreviews() { document.querySelectorAll('[data-preview]').forEach(el => { el.innerHTML = previewFor(el.getAttribute('data-preview')); }); }
@@ -2322,8 +2324,8 @@ function sectionMoney() {
       <input class="inp num" id="pf-${key}" data-bind="money.${key}.amount" data-kind="num" inputmode="decimal" value="${num(m[key].amount) || ''}" placeholder="0" ${dis()}>
       <select class="inp" id="pf-${key}-fund" data-bind="money.${key}.fund" aria-label="Fund type" ${dis()}>${Object.entries(FUNDS).map(([v, f]) => opt(v, f.l, m[key].fund)).join('')}</select></div>`;
   return `<div class="subsec card"><h3>Your money</h3>
-    <p class="small muted">Banks lend and invest what you save with them. This estimates your share of those emissions. It's indicative, varies a lot between banks, and UK averages don't include it.</p>
-    <label class="switch" for="pf-money-inc">Count money in my total<input type="checkbox" id="pf-money-inc" data-bind="money.include" data-kind="bool" ${m.include ? 'checked' : ''} ${dis()}></label>
+    <p class="small muted">Banks lend and invest what you save with them. This estimates your share of those emissions. It's indicative and varies a lot between banks. It's left out of your rating by default, because the UK average and 1.5 °C budgets don't include it.</p>
+    <label class="switch" for="pf-money-inc">Count money in my rating<input type="checkbox" id="pf-money-inc" data-bind="money.include" data-kind="bool" ${m.include ? 'checked' : ''} ${dis()}></label>
     <div class="field"><span class="fl">Current and savings accounts</span>${accts || '<span class="hint">No accounts yet.</span>'}
       <button class="btn btn-sm" data-act="add-account" ${dis()}>${ICON.plus}Add an account</button></div>
     ${fund('pension')}${fund('invest')}
