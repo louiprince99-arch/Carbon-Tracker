@@ -360,6 +360,19 @@ table.saves td{vertical-align:top}
 .bc-row b{font-family:var(--f-mono);font-size:14px;text-align:right}
 .bc-row small{display:block;font-size:12.5px;color:var(--muted)}
 .buildnote{margin-top:10px;font-size:12.5px;color:var(--muted);text-align:center}
+.whybtn{display:flex;align-items:center;gap:12px;width:100%;margin-top:14px;padding:12px 14px;text-align:left;color:var(--ink);box-shadow:none}
+.whybtn:hover{background:var(--surface-2)}
+.whybtn>svg{width:18px;height:18px;color:var(--muted);flex:none;margin-left:auto}
+.whybtn b{display:block;font-size:16px}.whybtn small{display:block;font-size:13px;color:var(--ink-2)}
+.why-ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)}.why-ic svg{width:19px;height:19px}
+.why{display:grid;gap:18px}
+.story{display:grid;grid-template-columns:112px minmax(0,1fr);gap:14px;align-items:start;padding-top:16px;border-top:1px solid var(--line-2)}
+.story h3{font-family:var(--f-display);font-weight:800;font-size:18px;line-height:1.2;margin:2px 0 6px}
+.story p{font-size:14.5px;color:var(--ink-2)}.story .src-l{font-size:12px;color:var(--muted);margin-top:6px}
+.fig{width:112px;height:auto}.fig .fl{font-size:11px;fill:var(--muted);font-family:var(--f-ui)}.fig .fv{font-size:13px;font-weight:800;fill:var(--ink);font-family:var(--f-mono)}.fig .big{font-size:24px;font-weight:800;fill:var(--bad);font-family:var(--f-ui)}
+.fig .lim{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:4 3}.fig .hot{fill:var(--bad)}.fig .warm{fill:var(--warn)}.fig .cool{fill:var(--surface-3);stroke:var(--line)}
+.fig .ring{fill:none;stroke:var(--surface-3);stroke-width:12}.fig .ring-hot{fill:none;stroke:var(--bad);stroke-width:12;stroke-linecap:round}.fig .ice{fill:color-mix(in srgb,var(--accent) 22%,var(--surface));stroke:var(--accent);stroke-width:1.5}
+@media (max-width:360px){.story{grid-template-columns:1fr}.fig{width:150px}}
 .foot-note{margin-top:22px;font-size:12.5px;color:var(--muted);max-width:62ch}
 .src{font-size:13.5px;display:grid;gap:8px;padding-left:18px;margin:8px 0 0}
 .src a{color:var(--accent)}
@@ -2096,7 +2109,7 @@ function renderImprove() {
     return `<div class="it"><div><b>${ch.l}</b><p>${ch.d}</p>${sk ? `<span class="streak">${sk}-day streak</span>` : ''}</div>
       <button class="chip" data-act="challenge" data-id="${ch.id}" aria-pressed="${on}"><span class="tick">${on ? ICON.check : ''}</span>${on ? 'Done' : 'Today'}</button></div>`;
   }).join('');
-  return `${exampleBanner()}
+  return `${exampleBanner()}<button class="card whybtn" data-act="why"><span class="why-ic" aria-hidden="true">${WHY_ICON}</span><span><b>Why improve?</b><small>What warming is doing to the planet and its wildlife, as of September 2026</small></span>${ICON.chevR}</button>
   <section class="sec" aria-labelledby="pl-h" style="margin-top:14px">
     <div class="card" style="padding:16px">
       <div class="sec-h"><h2 id="pl-h">Your plan to healthy</h2></div>
@@ -2483,6 +2496,33 @@ function startOwn() {
   render();
 }
 
+/* ---------- Why improve? (facts as of September 2026; sources shown in the sheet) ---------- */
+const WHY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0z"/><path d="M12 9v7"/></svg>';
+function whyBody() {
+  const story = (fig, kicker, title, text, src) => `<article class="story">${fig}<div><span class="eyebrow">${kicker}</span><h3>${title}</h3><p>${text}</p><p class="src-l">${src}</p></div></article>`;
+  const yrs = [['1900', 0], ['2024', 1.55], ['2026*', 1.47]], H = 100, sc = v => v / 1.8 * H;
+  const temp = `<svg class="fig" viewBox="0 0 150 140" role="img" aria-label="Warming above pre-industrial: 2024 1.55 °C, 2026 estimate 1.47 °C, against the 1.5 °C limit">
+    <line x1="4" x2="146" y1="${120 - sc(1.5)}" y2="${120 - sc(1.5)}" class="lim"/><text x="4" y="${114 - sc(1.5)}" class="fl">1.5 °C</text>
+    ${yrs.map(([l, v], i) => `<rect x="${14 + i * 46}" y="${120 - (sc(v) || 2)}" width="30" height="${sc(v) || 2}" rx="3" class="${v > 1.5 ? 'hot' : v ? 'warm' : 'cool'}"/><text x="${29 + i * 46}" y="134" text-anchor="middle" class="fl">${l}</text>${v ? `<text x="${29 + i * 46}" y="${116 - sc(v)}" text-anchor="middle" class="fv">${v.toFixed(2)}</text>` : ''}`).join('')}</svg>`;
+  const R = 44, C = 2 * Math.PI * R;
+  const reef = `<svg class="fig" viewBox="0 0 150 140" role="img" aria-label="84% of the world's coral reefs hit by bleaching heat"><circle cx="75" cy="62" r="${R}" class="ring"/><circle cx="75" cy="62" r="${R}" class="ring-hot" stroke-dasharray="${(C * 0.84).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 75 62)"/><text x="75" y="70" text-anchor="middle" class="big">84%</text><text x="75" y="130" text-anchor="middle" class="fl">of reefs, 82 countries</text></svg>`;
+  const wild = `<svg class="fig" viewBox="0 0 150 140" role="img" aria-label="Monitored wildlife populations fell 73% on average between 1970 and 2020">
+    <rect x="22" y="16" width="40" height="100" rx="4" class="cool"/><rect x="88" y="89" width="40" height="27" rx="4" class="hot"/>
+    <text x="42" y="132" text-anchor="middle" class="fl">1970</text><text x="108" y="132" text-anchor="middle" class="fl">2020</text><text x="108" y="80" text-anchor="middle" class="fv">−73%</text></svg>`;
+  const dots = Array.from({ length: 10 }, (_, i) => `<circle cx="${19 + (i % 5) * 28}" cy="${i < 5 ? 38 : 78}" r="11" class="${i < 3 ? 'hot' : 'cool'}"/>`).join('');
+  const sp = `<svg class="fig" viewBox="0 0 150 140" role="img" aria-label="Nearly 3 in 10 assessed species are threatened with extinction">${dots}<text x="75" y="118" text-anchor="middle" class="fv">3 in 10</text><text x="75" y="134" text-anchor="middle" class="fl">species threatened</text></svg>`;
+  const ice = `<svg class="fig" viewBox="0 0 150 140" role="img" aria-label="Arctic sea ice winter peak 14.29 million square kilometres, joint smallest on record"><circle cx="75" cy="60" r="48" class="ring"/><path d="M75 18 C102 22 118 40 114 62 C110 88 88 100 70 98 C48 96 34 78 38 56 C41 36 56 20 75 18Z" class="ice"/><text x="75" y="64" text-anchor="middle" class="fv">14.29m km²</text><text x="75" y="130" text-anchor="middle" class="fl">joint-smallest peak</text></svg>`;
+  return `<div class="why">
+    <p class="lede">A healthy day in this app, 6.8 kg or less, is what a 1.5 °C-safe lifestyle looks like. This is what's happening above that line.</p>
+    ${story(temp, 'Heat', 'We have already crossed 1.5 °C in a single year', '2024 was the hottest year on record, about 1.55 °C above pre-industrial and the first full year over the Paris limit. 2026 is on track for second place with a strong El Niño building, and the WMO gives a 91% chance that at least one year before 2030 goes over 1.5 °C again.', 'WMO, Jan 2025 and May 2026 · Carbon Brief, Apr 2026 (*2026 estimate)')}
+    ${story(reef, 'Oceans', 'The worst coral bleaching ever recorded', 'Between January 2023 and March 2025, 84% of the world’s coral reefs were hit by heat strong enough to bleach them, across 82 countries. Reefs shelter about a quarter of all ocean species, and repeated bleaching leaves little time to recover.', 'International Coral Reef Initiative and NOAA, Apr 2025')}
+    ${story(wild, 'Wildlife', 'Wildlife down 73% in 50 years', 'Monitored populations of mammals, birds, fish, reptiles and amphibians fell by 73% on average between 1970 and 2020. Habitat loss is the biggest cause and climate change a growing one. Freshwater species fell furthest, by 85%.', 'WWF Living Planet Report, Oct 2024')}
+    ${story(sp, 'Extinction', 'Nearly 3 in 10 species at risk', 'The July 2026 Red List counts 49,505 threatened species out of 175,909 assessed, and declared 15 more extinct, including six Australian marsupials. The Bramble Cay melomys, a small rodent from one low island off Australia, was the first mammal recorded as wiped out by climate change, after rising seas swamped its home.', 'IUCN Red List, Jul 2026 · Australian Government, 2019')}
+    ${story(ice, 'Arctic', 'Arctic ice at a record low', 'In March 2026 Arctic sea ice peaked at just 14.29 million km², joint-smallest in almost 50 years of satellite records. Less ice means darker ocean soaking up more heat, and less hunting ground for polar bears and seals.', 'Carbon Brief, Apr 2026')}
+    <p class="lede"><b>Every tenth of a degree matters.</b> The changes in Improve are the biggest ones in your own day.</p>
+  </div>`;
+}
+
 /* ---------- sheet shell ---------- */
 function defaultSlot() { const h = new Date().getHours() + new Date().getMinutes() / 60; if (h < 10.5) return 'breakfast'; if (h < 15) return 'lunch'; if (h >= 17 && h < 21.5) return 'dinner'; return 'snacks'; }
 function openSheet(s) {
@@ -2586,6 +2626,8 @@ function renderSheet() {
       <textarea class="inp num" id="bk-text" rows="8" readonly style="font-size:12px">${esc(json)}</textarea></div>`,
       `<button class="btn" data-act="download-backup" id="bk-dl" hidden>Download file</button><button class="btn btn-primary" data-act="copy-backup">Copy</button>`);
     setTimeout(async () => { const dl = await getDownloads(); const b = $('#bk-dl'); if (b && (dl || !window.claude)) b.hidden = false; }, 0);
+  } else if (s.kind === 'why') {
+    html = sheetFrame('Why improve?', whyBody(), `<button class="btn btn-primary" data-act="close-sheet">See what I can change</button>`);
   } else if (s.kind === 'restore') {
     html = sheetFrame('Restore', `<div class="form"><p class="lede">Paste a backup below. It replaces what's here now.</p>
       <textarea class="inp num" id="rs-text" data-sf="text" rows="8" style="font-size:12px" placeholder="Paste your backup here"></textarea>
@@ -2894,6 +2936,7 @@ document.addEventListener('click', async ev => {
       else if (w === 'money') { S.view = 'profile'; render(); setTimeout(() => { const el = $('#pf-money-inc'); if (el) el.scrollIntoView({ block: 'center' }); }, 30); }
       break;
     }
+    case 'why': openSheet({ kind: 'why' }); break;
     case 'money-toggle': {
       S.profile.money.include = !S.profile.money.include;
       if (S.example) bump(); else Store.saveProfile();
