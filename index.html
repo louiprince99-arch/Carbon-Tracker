@@ -354,6 +354,12 @@ select.inp{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 .saved p+p{margin-top:8px}
 table.saves td .s{display:block;font-size:12.5px;color:var(--muted)}
 table.saves td{vertical-align:top}
+.bc-list{margin-top:8px}
+.bc-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-top:1px solid var(--line-2);font-size:14.5px}
+.bc-row:first-child{border-top:0}
+.bc-row b{font-family:var(--f-mono);font-size:14px;text-align:right}
+.bc-row small{display:block;font-size:12.5px;color:var(--muted)}
+.buildnote{margin-top:10px;font-size:12.5px;color:var(--muted);text-align:center}
 .foot-note{margin-top:22px;font-size:12.5px;color:var(--muted);max-width:62ch}
 .src{font-size:13.5px;display:grid;gap:8px;padding-left:18px;margin:8px 0 0}
 .src a{color:var(--accent)}
@@ -2047,7 +2053,8 @@ function renderToday() {
   const moneyBit = S.profile.money.include && c.money > 0.005 ? ` Includes ${fmtKg(c.money)} from your money.` : '';
   const mOn = !!S.profile.money.include, mKg = c.moneyParts.reduce((s, m) => s + m.kg, 0);
   const mRow = `<label class="switch card moneysw" for="money-sw"><span>Include money in rating<small>${c.moneyParts.length ? `Bank, savings and pension: ${fmtKg(mKg)} a day` : 'Add your bank and pension in Profile'}</small></span><input type="checkbox" id="money-sw" data-act="money-toggle" ${mOn ? 'checked' : ''}></label>`;
-  return `${exampleBanner()}${setupBanner()}${mRow}
+  const buildLine = `<p class="buildnote">Building this app with AI used about ${nf(buildCost().kg, 1)} kg CO₂e, the same as eating ${buildBurgers()}.</p>`;
+  return `${buildLine}${exampleBanner()}${setupBanner()}${mRow}
   <section class="card hero" aria-labelledby="hero-h">
     <div class="hero-top"><span class="eyebrow" id="hero-h">${fmtDayFull(k)}</span><span class="pill ${c.logged ? '' : 'pill-est'}">${c.logged ? 'Logged' : before ? 'Before you started' : 'Estimated from your usual day'}</span></div>
     <div class="hero-row">
@@ -2349,6 +2356,19 @@ function syncText() {
   if (!window.claude && (Store.mode === 'local' || Store.localOK)) return 'Saved on this device only. Nothing is sent anywhere. Back up now and then, and before you change phones.';
   if (Store.mode === 'local' || Store.localOK) return 'Saved in this browser only. Export a backup now and then.';
   return "This view can't save data, so your log clears when you close it. Export a backup to keep it.";
+}
+/* Carbon used to build this app: measured token counts from the build session, converted with stated assumptions */
+const BUILD = { asOf: '25 Sep 2026', out: 629231, fresh: 1785439 + 2716, cached: 78800889, smallIn: 238067, smallOut: 9229,
+  whOut: 1.0, whFresh: 0.2, whCached: 0.02, whSmallIn: 0.02, whSmallOut: 0.1, pue: 1.2 }; // Wh per 1,000 tokens
+function buildCost() {
+  const b = BUILD;
+  const wh = (b.out * b.whOut + b.fresh * b.whFresh + b.cached * b.whCached + b.smallIn * b.whSmallIn + b.smallOut * b.whSmallOut) / 1000 * b.pue;
+  return { kwh: wh / 1000, kg: wh / 1000 * AI_GRID };
+}
+function buildBurgers() {
+  const burger = 0.045 * (FOOD.beefHerd.k + FOOD.beefDairy.k) / 2 + 0.015 * FOOD.cheese.k + 0.05 * FOOD.wheat.k; // 45 g patty, cheese slice, bun
+  const x = buildCost().kg / burger;
+  return x >= 0.95 ? `${nf(x, 1)} McDonald’s cheeseburgers` : `${x >= 0.45 ? 'half' : x >= 0.3 ? 'a third' : x >= 0.2 ? 'a quarter' : nf(x, 2)} of a McDonald’s cheeseburger`;
 }
 function renderMethod() {
   const r = (l, v) => `<tr><td>${l}</td><td>${v}</td></tr>`, h = l => `<tr class="h"><td colspan="2">${l}</td></tr>`;
