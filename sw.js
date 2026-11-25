@@ -1,7 +1,7 @@
 // Carbon Daybook service worker: works offline after the first visit.
-const CACHE = 'daybook-v3';
-const SHELL = ['/', '/index.html', '/config.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
-const FRESH_FIRST = ['/', '/index.html', '/config.js'];
+const CACHE = 'daybook-v4';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+const FRESH_FIRST = ['/', '/index.html'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
