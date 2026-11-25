@@ -1656,8 +1656,7 @@ function render() {
 }
 function renderTop() {
   const titles = { today: 'Your result', improve: 'Improve', profile: 'Profile' };
-  const right = S.example ? `<span class="top-title">${titles[S.view] || ''}</span>`
-    : `<button class="btn btn-sm" data-act="reset" aria-label="Reset and start again">${ICON.reset || ''}Reset</button>`;
+  const right = `<button class="btn btn-sm" data-act="reset" aria-label="Reset and start again">Reset</button>`;
   $('#top').innerHTML = `<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Carbon Tracker</span></div>${right}`;
 }
 function renderTabs() {
@@ -1737,7 +1736,7 @@ function renderLedger(c) {
   return `<section class="card ledger" aria-label="Day ledger">${html}
     <div class="ltotal"><span>Total</span><span class="lead"></span><span class="amt">${fmtKg(c.total)}</span></div>
     <p class="lnote">Rows marked usual come from your profile. Tap one to change it for this day.</p>
-    <div style="margin-top:14px"><button class="btn btn-primary btn-block" data-act="open-log">${ICON.plus}Log something for ${fmtDay(c.key).toLowerCase() === 'today' ? 'today' : fmtDayShort(c.key)}</button></div>
+    <div style="margin-top:14px"><button class="btn btn-primary btn-block" data-act="open-log">${ICON.plus}Add something else</button></div>
   </section>`;
 }
 function renderChallengeChips(k) {
@@ -1798,13 +1797,13 @@ function renderImprove() {
       <p class="why">${a.why}</p>
       <details><summary>How to do it</summary><ol>${a.steps.map(s => `<li>${s}</li>`).join('')}</ol></details>
       <div class="lever-foot"><span class="effort">${a.effort}</span><span class="catlab">${catIcon(a.cat)}${CAT_BY_ID[a.cat].l}</span>
-      ${a.challenge ? `<button class="btn btn-sm" style="margin-left:auto" data-act="challenge" data-id="${a.challenge}" data-go="today">Try it today</button>` : ''}</div>
+      ${a.challenge ? `<button class="btn btn-sm" style="margin-left:auto" data-act="challenge" data-id="${a.challenge}" data-go="today">Try it</button>` : ''}</div>
     </article>`;
   const chal = CHALLENGES.map(ch => {
     const sk = streak(ch.id), d = S.days[todayKey()] || {};
     const on = ch.id === 'inbox' ? num(d.inbox) > 0 : !!d[ch.id];
     return `<div class="it"><div><b>${ch.l}</b><p>${ch.d}</p>${sk ? `<span class="streak">${sk}-day streak</span>` : ''}</div>
-      <button class="chip" data-act="challenge" data-id="${ch.id}" aria-pressed="${on}"><span class="tick">${on ? ICON.check : ''}</span>${on ? 'Done' : 'Today'}</button></div>`;
+      <button class="chip" data-act="challenge" data-id="${ch.id}" aria-pressed="${on}"><span class="tick">${on ? ICON.check : ''}</span>${on ? 'On' : 'Try'}</button></div>`;
   }).join('');
   return `${exampleBanner()}<button class="card whybtn" data-act="why"><span class="why-ic" aria-hidden="true">${WHY_ICON}</span><span><b>Why improve?</b><small>What warming is doing to the planet and its wildlife, as of September 2026</small></span>${ICON.chevR}</button>
   <section class="sec" aria-labelledby="pl-h" style="margin-top:14px">
@@ -1820,7 +1819,7 @@ function renderImprove() {
   ${small.length ? `<section class="sec" aria-labelledby="sm-h"><div class="sec-h"><h2 id="sm-h">Small habits, honest numbers</h2></div>
     <p class="lede" style="margin-bottom:6px">Worth doing, but they move your score far less than the levers above.</p>
     <div class="card" style="padding:4px 16px"><div class="smalls">${small.map(a => `<div class="it"><b>${a.title}</b><span class="num">−${fmtYear(a.perYear)}</span><p>${a.why}</p></div>`).join('')}</div></div></section>` : ''}
-  <section class="sec" aria-labelledby="cl-h"><div class="sec-h"><h2 id="cl-h">Challenges</h2><span class="aside">Tap to mark today</span></div>
+  <section class="sec" aria-labelledby="cl-h"><div class="sec-h"><h2 id="cl-h">Challenges</h2></div>
     <div class="card" style="padding:4px 16px"><div class="chal">${chal}</div></div></section>`;
 }
 
@@ -2684,7 +2683,7 @@ document.addEventListener('click', async ev => {
     case 'start-own': closeSheet(); startOwn(); break;
     case 'wizard': openSheet({ kind: 'wizard', step: 0 }); break;
     case 'wiz-next':
-      if (s.step >= SECTIONS.length - 1) { p.setupDone = true; Store.saveProfile(); closeSheet(); render(); toast('All set. Log anything that was different today.'); }
+      if (s.step >= SECTIONS.length - 1) { p.setupDone = true; Store.saveProfile(); closeSheet(); render(); toast('All set. Add anything else you did.'); }
       else { s.step++; renderSheet(); const b = $('#sheet .sheet-body'); if (b) b.scrollTop = 0; }
       break;
     case 'wiz-back': s.step = Math.max(0, s.step - 1); renderSheet(); break;
