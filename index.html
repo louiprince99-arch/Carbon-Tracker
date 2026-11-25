@@ -405,7 +405,6 @@ table.fx tr.h td{font-weight:800;padding-top:14px;color:var(--ink);border-bottom
 <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></section>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <div class="tip" id="tip" role="tooltip" hidden></div>
-<script src="/config.js"></script>
 <script>
 (() => {
 'use strict';
@@ -1314,7 +1313,7 @@ function buildPlan(sum, acts) {
 let _an = null, _anRev = -1;
 function analysis() {
   if (_an && _anRev === S.rev) return _an;
-  const sum = summarize(todayKey(), 7), acts = buildActions(sum), plan = buildPlan(sum, acts);
+  const sum = summarize(todayKey(), 1), acts = buildActions(sum), plan = buildPlan(sum, acts);
   _an = { sum, acts, plan }; _anRev = S.rev;
   return _an;
 }
@@ -1644,299 +1643,6 @@ const Store = {
 };
 
 /* =========================================================
-   5b. SIGN-IN AND SYNC (self-hosted build only)
-   Supabase email-code sign-in; Postgres tables protected by
-   row-level security. The phone stays the working copy, so the
-   app works offline and syncs when it can.
-   Each day is its own row and the newest edit wins. Deleted days
-   leave a small { deleted: true } row so other devices drop them
-   too, and "Delete my data" leaves a { wiped: true } profile so
-   every device clears, even one that was offline at the time.
-   ========================================================= */
-let _deferRender = false;
-function typingInView() {
-  const a = document.activeElement;
-  return !!(a && a.closest && a.closest('#view') && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
-}
-function safeRender() { if (typingInView()) { _deferRender = true; return; } render(); }
-document.addEventListener('focusout', () => {
-  if (!_deferRender) return;
-  setTimeout(() => { if (!typingInView() && _deferRender) { _deferRender = false; render(); } }, 60);
-});
-const AUTH_KEY = 'carbon-daybook-auth', SYNC_KEY = 'carbon-daybook-sync';
-const netErr = m => /fetch|network|load failed|offline|timed? ?out/i.test(String(m || ''));
-
-Cloud = {
-  sb: null, user: null, status: 'signedout', lastSync: 0, lastError: '', msg: '', pendingEmail: '',
-  timers: {}, chains: {}, gen: {}, dirty: {}, inflight: null, remoteHasProfile: false,
-  // Kept in localStorage: which account this device's daybook belongs to, days deleted here
-  // that the account hasn't heard about yet, an unfinished "Delete my data", and the last clear seen.
-  metaUid: '', gone: {}, pendingWipe: null, seenWipe: 0,
-  init() {
-    const cfg = window.DAYBOOK_CONFIG || {};
-    if (window.claude || this.sb || !cfg.supabaseUrl || !cfg.supabaseKey) return;
-    if (!window.supabase || typeof window.supabase.createClient !== 'function') {
-      if (this.loading) return;
-      this.loading = true;
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.1/dist/umd/supabase.js';
-      s.onload = () => { this.loading = false; this.init(); safeRender(); };
-      s.onerror = () => { this.loading = false; };
-      document.head.appendChild(s);
-      return;
-    }
-    try {
-      this.sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
-        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: AUTH_KEY },
-      });
-    } catch (e) { this.sb = null; return; }
-    this.loadMeta();
-    Store.remote = this;
-    this.sb.auth.onAuthStateChange((ev, session) => {
-      const u = session && session.user;
-      if (u && (!this.user || this.user.id !== u.id)) setTimeout(() => this.onSignedIn(u), 0);
-      if (ev === 'SIGNED_OUT' && this.user) { this.user = null; this.status = 'signedout'; safeRender(); }
-    });
-    this.sb.auth.getSession().then(({ data }) => {
-      const u = data && data.session && data.session.user;
-      if (u && (!this.user || this.user.id !== u.id)) this.onSignedIn(u);
-    }).catch(() => {});
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.user) this.pull(); });
-    window.addEventListener('online', () => { if (this.user) this.pull(); });
-    setInterval(() => { if (!document.hidden && this.user) this.pull(); }, 60000);
-  },
-  loadMeta() {
-    let m = null;
-    try { m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (e) { m = null; }
-    m = m && typeof m === 'object' ? m : {};
-    this.metaUid = typeof m.uid === 'string' ? m.uid : '';
-    this.gone = {};
-    if (m.gone && typeof m.gone === 'object') for (const k in m.gone) if (validKey(k) && num(m.gone[k]) > 0) this.gone[k] = num(m.gone[k]);
-    const pw = m.pendingWipe;
-    this.pendingWipe = pw && typeof pw.uid === 'string' && num(pw.at) > 0 ? { uid: pw.uid, at: num(pw.at) } : null;
-    this.seenWipe = num(m.seenWipe);
-  },
-  saveMeta() {
-    try { localStorage.setItem(SYNC_KEY, JSON.stringify({ uid: this.metaUid, gone: this.gone, pendingWipe: this.pendingWipe, seenWipe: this.seenWipe })); } catch (e) { /* ignore */ }
-  },
-  onSignedIn(user) {
-    if (this.user && this.user.id === user.id) return;
-    this.user = user; this.status = 'syncing';
-    if (this.metaUid !== user.id) { this.gone = {}; this.seenWipe = 0; }
-    this.paint();
-    return this.pull();
-  },
-  statusText() {
-    if (!this.user) return '';
-    if (this.status === 'syncing') return 'Syncing…';
-    if (this.status === 'offline') return "You're offline. Changes will sync when you're back online.";
-    if (this.status === 'error') return netErr(this.lastError) ? "Couldn't reach the server. It will try again." : `Couldn't sync just now${this.lastError ? ` (${this.lastError})` : ''}. It will try again.`;
-    if (this.lastSync) { const d = new Date(this.lastSync); return `Synced at ${pad2(d.getHours())}:${pad2(d.getMinutes())}.`; }
-    return 'Signed in.';
-  },
-  hasUnsynced() { return Object.keys(this.dirty).length > 0 || this.status === 'offline' || this.status === 'error'; },
-  paint() { document.querySelectorAll('[data-sync]').forEach(el => { el.textContent = this.statusText(); }); },
-  fail(e) {
-    const m = String((e && (e.message || e.error_description)) || '');
-    this.status = navigator.onLine === false ? 'offline' : 'error';
-    this.lastError = m.length > 140 ? m.slice(0, 140) + '…' : m;
-  },
-  ok() { this.status = 'synced'; this.lastSync = Date.now(); this.lastError = ''; },
-  pull() {
-    if (!this.user) return Promise.resolve();
-    if (!this.inflight) this.inflight = this._pull().finally(() => { this.inflight = null; });
-    return this.inflight;
-  },
-  async _pull() {
-    this.status = 'syncing'; this.paint();
-    let changed = false;
-    try {
-      const uidv = this.user.id;
-      if (this.pendingWipe && this.pendingWipe.uid === uidv) await this.finishWipe();
-      const [pr, dr] = await Promise.all([
-        this.sb.from('daybook_profiles').select('data, updated_at_ms').eq('user_id', uidv).maybeSingle(),
-        this.sb.from('daybook_days').select('day, data, updated_at_ms').eq('user_id', uidv),
-      ]);
-      if (pr.error) throw pr.error;
-      if (dr.error) throw dr.error;
-      if (!this.user || this.user.id !== uidv) return;
-      const rp = pr.data, rpAt = rp ? num(rp.updated_at_ms) : 0, rd = (rp && rp.data) || {};
-      // A clear on another device since this one last synced: local days from before it go too.
-      const wipedAt = rp ? (rd.wiped ? rpAt : num(rd.wipedAt)) : 0;
-      const newWipe = this.metaUid === uidv && wipedAt > this.seenWipe;
-      this.remoteHasProfile = !!(rp && rp.data && !rd.wiped);
-      if (rd.wiped && rpAt > (S.profileAt || 0)) {
-        Store.clearLocal(); this.stopQueue(); this.gone = {};
-        S.example = true; S.profile = exampleProfile(); S.days = exampleDays(); S.profileAt = rpAt; S.date = todayKey(); changed = true;
-      } else if (this.remoteHasProfile && (S.example || rpAt > (S.profileAt || 0))) {
-        if (S.example) { S.days = {}; S.date = todayKey(); }
-        S.example = false; S.profile = migrateProfile(rd); S.profileAt = rpAt; changed = true;
-      } else if (!S.example && (!this.remoteHasProfile || (S.profileAt || 0) > rpAt)) {
-        this.queueProfile(0);
-      }
-      if (!S.example) {
-        const remote = {};
-        (dr.data || []).forEach(r => { if (r && validKey(r.day)) remote[r.day] = r; });
-        for (const k in remote) {
-          const r = remote[k], at = num(r.updated_at_ms), dead = !!(r.data && r.data.deleted), local = S.days[k];
-          if (!local && this.gone[k]) {
-            if (dead) { delete this.gone[k]; continue; }              // gone everywhere
-            if (at <= this.gone[k]) { this.queueDay(k, 0); continue; } // deleted here more recently: send it
-            delete this.gone[k];                                      // edited elsewhere after that: keep the edit
-          }
-          if (local && (local.updatedAt || 0) >= at) continue;
-          if (dead) { if (local) { delete S.days[k]; changed = true; } }
-          else { S.days[k] = cleanDay(k, Object.assign({}, r.data, { updatedAt: at })); changed = true; }
-        }
-        for (const k in this.gone) if (!remote[k]) delete this.gone[k];
-        for (const k in S.days) {
-          const r = remote[k], at = S.days[k].updatedAt || 0;
-          if (r && at <= num(r.updated_at_ms)) continue;
-          if (!r && newWipe && at <= wipedAt) { delete S.days[k]; changed = true; continue; }
-          this.queueDay(k, 0);
-        }
-      }
-      this.metaUid = uidv; this.seenWipe = Math.max(this.seenWipe, wipedAt); this.saveMeta();
-      if (changed) { Store.writeLocal(); bump(); }
-      this.ok();
-    } catch (e) { this.fail(e); }
-    if (changed) safeRender(); else this.paint();
-  },
-  queue(key, delay, fn) {
-    if (!this.user) return;
-    const g = (this.gen[key] = (this.gen[key] || 0) + 1);
-    this.dirty[key] = true;
-    clearTimeout(this.timers[key]);
-    this.timers[key] = setTimeout(() => {
-      delete this.timers[key];
-      this.chains[key] = (this.chains[key] || Promise.resolve())
-        .then(async () => {
-          if (!this.user || S.example) return;
-          this.status = 'syncing'; this.paint();
-          const res = await fn();
-          if (res && res.error) throw res.error;
-          if (this.gen[key] === g) delete this.dirty[key];
-          this.ok();
-        })
-        .catch(e => this.fail(e))
-        .finally(() => this.paint());
-    }, delay);
-  },
-  queueProfile(delay = 900) {
-    if (!this.user || S.example) return;
-    const uidv = this.user.id;
-    this.queue('profile', delay, () => {
-      const data = clone(S.profile);
-      if (this.seenWipe) data.wipedAt = this.seenWipe;
-      return this.sb.from('daybook_profiles').upsert({ user_id: uidv, data, updated_at_ms: S.profileAt || Date.now() });
-    });
-  },
-  queueDay(k, delay = 900) {
-    if (!this.user || S.example || !validKey(k)) return;
-    // Remember deletions made here, so a sync can't bring the day back before the account hears about it.
-    if (S.days[k]) { if (this.gone[k]) { delete this.gone[k]; this.saveMeta(); } }
-    else if (!this.gone[k]) { this.gone[k] = Date.now(); this.saveMeta(); }
-    const uidv = this.user.id;
-    this.queue('day:' + k, delay, () => {
-      const d = S.days[k];
-      const row = d ? { user_id: uidv, day: k, data: clone(d), updated_at_ms: d.updatedAt || Date.now() }
-        : { user_id: uidv, day: k, data: { deleted: true }, updated_at_ms: this.gone[k] || Date.now() };
-      return this.sb.from('daybook_days').upsert(row);
-    });
-  },
-  stopQueue() { for (const k in this.timers) clearTimeout(this.timers[k]); this.timers = {}; this.dirty = {}; },
-  // "Delete my data": recorded first, so it finishes on the next sync if the phone is offline now.
-  async wipe() {
-    if (!this.user) return;
-    const at = Date.now();
-    this.stopQueue();
-    this.pendingWipe = { uid: this.user.id, at };
-    this.gone = {}; this.seenWipe = at; this.remoteHasProfile = false;
-    this.saveMeta();
-    await this.finishWipe();
-  },
-  async finishWipe() {
-    const pw = this.pendingWipe;
-    if (!pw || !this.user || pw.uid !== this.user.id) return;
-    const uidv = pw.uid;
-    await Promise.all(Object.values(this.chains));
-    const a = await this.sb.from('daybook_days').delete().eq('user_id', uidv).lte('updated_at_ms', pw.at);
-    if (a && a.error) throw a.error;
-    const cur = await this.sb.from('daybook_profiles').select('updated_at_ms').eq('user_id', uidv).maybeSingle();
-    if (cur.error) throw cur.error;
-    if (!cur.data || num(cur.data.updated_at_ms) <= pw.at) {
-      const b = await this.sb.from('daybook_profiles').upsert({ user_id: uidv, data: { wiped: true }, updated_at_ms: pw.at });
-      if (b && b.error) throw b.error;
-    }
-    this.pendingWipe = null; this.saveMeta();
-  },
-  section() {
-    if (!this.sb) return '';
-    if (this.user) {
-      return `<div class="subsec card" id="account"><h3>Account and sync</h3>
-        <p class="small">Signed in as <b>${esc(this.user.email || 'you')}</b>. Your daybook syncs to your account and to any phone or computer you sign in on.</p>
-        <p class="small muted" data-sync>${esc(this.statusText())}</p>
-        <div class="row"><button class="btn btn-sm" data-act="cloud-sync">Sync now</button><button class="btn btn-sm" data-act="cloud-signout">Sign out</button></div></div>`;
-    }
-    return `<div class="subsec card" id="account"><h3>Sync across devices</h3>
-      <p class="small">Sign in to keep your daybook on every device. First time here? Pick a password and tap Create account.</p>
-      <div class="field"><label for="cl-email">Email</label><input class="inp" id="cl-email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" value="${esc(this.pendingEmail)}" placeholder="you@example.com"></div>
-      <div class="field"><label for="cl-pass">Password</label><input class="inp" id="cl-pass" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters"></div>
-      <div class="row"><button class="btn btn-primary btn-sm" data-act="cloud-signin">Sign in</button><button class="btn btn-sm" data-act="cloud-signup">Create account</button></div>
-      <p class="small" role="alert" id="cl-msg">${esc(this.msg)}</p></div>`;
-  },
-  async handle(act) {
-    const msg = m => { this.msg = m; const el = $('#cl-msg'); if (el) el.textContent = m; };
-    if (act === 'cloud-go') { S.view = 'profile'; render(); setTimeout(() => { const a = $('#account'); if (a) a.scrollIntoView({ block: 'start' }); const e = $('#cl-email'); if (e) e.focus({ preventScroll: true }); }, 40); return true; }
-    if (act === 'cloud-signin' || act === 'cloud-signup') {
-      const email = String(($('#cl-email') || {}).value || '').trim(), password = String(($('#cl-pass') || {}).value || '');
-      this.pendingEmail = email;
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { msg('Enter a valid email address.'); return true; }
-      if (password.length < 8) { msg('Use a password of at least 8 characters.'); return true; }
-      const up = act === 'cloud-signup';
-      msg(up ? 'Creating your account…' : 'Signing in…');
-      try {
-        const { data, error } = up ? await this.sb.auth.signUp({ email, password }) : await this.sb.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        if (up && !(data && data.session)) { msg('Account created, but Supabase wants email confirmation. Turn off "Confirm email" in Supabase, then tap Sign in.'); return true; }
-        this.pendingEmail = ''; this.msg = '';
-        toast(up ? 'Account created. Syncing your daybook.' : 'Signed in. Syncing your daybook.');
-        render();
-      } catch (e) {
-        const m = String((e && e.message) || '');
-        msg(netErr(m) ? "Couldn't reach the server. Check your connection."
-          : /invalid login/i.test(m) ? "Email or password doesn't match. New here? Tap Create account."
-          : /already registered|already exists/i.test(m) ? 'That email already has an account. Tap Sign in.'
-          : /not confirmed/i.test(m) ? 'Turn off "Confirm email" in Supabase, then try again.'
-          : /rate|too many/i.test(m) ? 'Too many tries. Wait a minute, then try again.'
-          : `Couldn't sign in. ${m}`);
-      }
-      return true;
-    }
-    if (act === 'cloud-sync') {
-      await this.pull();
-      toast(this.status === 'synced' ? 'Synced' : this.status === 'offline' ? "You're offline. It will sync when you're back online." : "Couldn't sync right now");
-      return true;
-    }
-    if (act === 'cloud-signout') { openSheet({ kind: 'signout' }); return true; }
-    if (act === 'cloud-signout-confirm') {
-      let r = null;
-      try { r = await this.sb.auth.signOut({ scope: 'local' }); } catch (e) { r = { error: e }; }
-      // Offline, Supabase keeps the session; remove it here so the device is signed out regardless.
-      if (r && r.error) { try { localStorage.removeItem(AUTH_KEY); } catch (e) { /* ignore */ } }
-      this.stopQueue();
-      this.user = null; this.status = 'signedout'; this.remoteHasProfile = false;
-      this.metaUid = ''; this.gone = {}; this.seenWipe = 0; this.saveMeta();
-      Store.clearLocal();
-      S.example = true; S.profile = exampleProfile(); S.days = exampleDays(); S.profileAt = 0; S.date = todayKey(); bump();
-      closeSheet(); render(); toast('Signed out. This device is cleared.');
-      return true;
-    }
-    return false;
-  },
-};
-
-/* =========================================================
    6. RENDERING: shell, Today, Improve, Trends
    ========================================================= */
 let _raf = 0;
@@ -1945,39 +1651,30 @@ function render() {
   renderTop(); renderTabs();
   const v = $('#view');
   if (S.view === 'improve') v.innerHTML = renderImprove();
-  else if (S.view === 'trends') v.innerHTML = renderTrends();
   else if (S.view === 'profile') v.innerHTML = renderProfile();
   else v.innerHTML = renderToday();
-  if (S.view === 'trends') drawTrend();
 }
 function renderTop() {
-  const k = S.date, isToday = k === todayKey();
-  const titles = { improve: 'Improve', trends: 'Progress', profile: 'Profile' };
-  const right = S.view === 'today'
-    ? `<div class="datenav">
-        <button class="iconbtn" data-act="prev-day" aria-label="Previous day">${ICON.chevL}</button>
-        <label class="datebtn" for="date-input"><span>${fmtDay(k)}</span><input id="date-input" type="date" value="${k}" max="${todayKey()}" aria-label="Choose a day"></label>
-        <button class="iconbtn" data-act="next-day" aria-label="Next day" ${isToday ? 'disabled' : ''}>${ICON.chevR}</button>
-      </div>`
-    : `<span class="top-title">${titles[S.view]}</span>`;
+  const titles = { today: 'Your result', improve: 'Improve', profile: 'Profile' };
+  const right = S.example ? `<span class="top-title">${titles[S.view] || ''}</span>`
+    : `<button class="btn btn-sm" data-act="reset" aria-label="Reset and start again">${ICON.reset || ''}Reset</button>`;
   $('#top').innerHTML = `<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Carbon Daybook</span></div>${right}`;
 }
 function renderTabs() {
   const t = (id, label, icon) => `<button class="tab" data-act="tab" data-view="${id}" ${S.view === id ? 'aria-current="page"' : ''}>${ICON[icon]}<span>${label}</span></button>`;
-  $('#tabbar').innerHTML = t('today', 'Today', 'today') + t('improve', 'Improve', 'improve') +
-    `<button class="tab-log" data-act="open-log" aria-label="Log something">${ICON.plus}<span>Log</span></button>` +
-    t('trends', 'Progress', 'trends') + t('profile', 'Profile', 'profile');
+  $('#tabbar').innerHTML = t('today', 'Result', 'today') + t('improve', 'Improve', 'improve') +
+    `<button class="tab-log" data-act="open-log" aria-label="Add something to your day">${ICON.plus}<span>Add</span></button>` +
+    `<button class="tab" data-act="why">${WHY_ICON}<span>Why</span></button>` + t('profile', 'Profile', 'profile');
 }
 function exampleBanner() {
   if (!S.example) return '';
-  return `<div class="banner" role="note"><div><strong>Example day.</strong> These numbers show how the daybook works. They aren't yours.</div>
-    <div class="row"><button class="btn btn-primary btn-sm" data-act="start-own">Start my daybook</button><span class="small muted">Takes about two minutes.</span></div>
-    ${Cloud && Cloud.sb && !Cloud.user ? '<div><button class="link small" data-act="cloud-go">Already use it on another device? Sign in</button></div>' : ''}</div>`;
+  return `<div class="banner" role="note"><div><strong>Example result.</strong> These numbers show how the calculator works. They aren't yours.</div>
+    <div class="row"><button class="btn btn-primary btn-sm" data-act="start-own">Calculate mine</button><span class="small muted">Takes about two minutes.</span></div></div>`;
 }
 function setupBanner() {
   if (S.example || S.profile.setupDone) return '';
-  return `<div class="banner" role="note"><div><strong>Finish setting up.</strong> Your usual home, car, food and money make every day's estimate yours.</div>
-    <div class="row"><button class="btn btn-primary btn-sm" data-act="wizard">Set up my usual day</button></div></div>`;
+  return `<div class="banner" role="note"><div><strong>Finish setting up.</strong> Your home, car, food and money make the result yours.</div>
+    <div class="row"><button class="btn btn-primary btn-sm" data-act="wizard">Answer the questions</button></div></div>`;
 }
 
 function renderEPC(curKg, potKg) {
@@ -1994,7 +1691,7 @@ function renderEPC(curKg, potKg) {
   return `<section class="card epc" aria-labelledby="epc-h">
     <div class="sec-h" style="margin-bottom:8px"><h2 id="epc-h" style="font-size:18px">Carbon rating</h2><span class="aside">kg CO₂e a day</span></div>
     <div class="epc-grid">
-      <span class="epc-colh left">kg/day</span><span class="epc-end">Lower carbon</span><span class="epc-colh">Today</span><span class="epc-colh">Potential</span>
+      <span class="epc-colh left">kg/day</span><span class="epc-end">Lower carbon</span><span class="epc-colh">You</span><span class="epc-colh">Potential</span>
       ${rows}
       <span></span><span class="epc-end">Higher carbon</span><span></span><span></span>
     </div>
@@ -2069,18 +1766,18 @@ function renderToday() {
   const buildLine = `<p class="buildnote">Building this app with AI used about ${nf(buildCost().kg, 1)} kg CO₂e, the same as eating ${buildBurgers()}.</p>`;
   return `${buildLine}${exampleBanner()}${setupBanner()}${mRow}
   <section class="card hero" aria-labelledby="hero-h">
-    <div class="hero-top"><span class="eyebrow" id="hero-h">${fmtDayFull(k)}</span><span class="pill ${c.logged ? '' : 'pill-est'}">${c.logged ? 'Logged' : before ? 'Before you started' : 'Estimated from your usual day'}</span></div>
+    <div class="hero-top"><span class="eyebrow" id="hero-h">Your day</span><span class="pill ${c.logged ? '' : 'pill-est'}">${c.logged ? 'Includes what you added' : 'From your answers'}</span></div>
     <div class="hero-row">
       <div class="hero-num"><span class="n">${fmtBig(c.total)}</span><span class="u">kg CO₂e</span></div>
       <div class="gtag" style="${bandVars(bi)}" aria-label="Band ${b.g}, score ${sc}">${b.g}<small>${sc}</small></div>
     </div>
     <p class="hero-line"><strong>${b.l}.</strong> ${gapLine}${moneyBit}</p>
-    <p class="hero-sub">7-day average ${gradeMini(avg)} <b class="num">${fmtBig(avg)} kg</b>, about ${tonnesYear(avg)} a year.</p>
+    <p class="hero-sub">If every day were like this: about <b class="num">${tonnesYear(c.total)}</b> a year.</p>
   </section>
   ${renderEPC(c.total, A.plan.end)}
-  <section class="sec" aria-labelledby="ch-h"><div class="sec-h"><h2 id="ch-h">Try today</h2><button class="btn-ghost btn btn-sm" data-act="tab" data-view="improve">Your plan</button></div>${renderChallengeChips(k)}${savingsStrip(k)}</section>
+  <section class="sec" aria-labelledby="ch-h"><div class="sec-h"><h2 id="ch-h">What if…</h2><button class="btn-ghost btn btn-sm" data-act="tab" data-view="improve">Your plan</button></div>${renderChallengeChips(k)}</section>
   <section class="sec" aria-labelledby="bd-h"><div class="sec-h"><h2 id="bd-h">Where it came from</h2></div>${renderBreakdown(c.byCat, c.total)}</section>
-  <section class="sec" aria-labelledby="lg-h"><div class="sec-h"><h2 id="lg-h">The day, line by line</h2></div>${renderLedger(c)}</section>
+  <section class="sec" aria-labelledby="lg-h"><div class="sec-h"><h2 id="lg-h">Your day, line by line</h2></div>${renderLedger(c)}</section>
   <p class="foot-note">Estimates use UK government conversion factors and peer-reviewed food data. Sources and every factor are in Profile, under How it's calculated.</p>`;
 }
 
@@ -2113,13 +1810,13 @@ function renderImprove() {
   <section class="sec" aria-labelledby="pl-h" style="margin-top:14px">
     <div class="card" style="padding:16px">
       <div class="sec-h"><h2 id="pl-h">Your plan to healthy</h2></div>
-      <p class="lede">Your 7-day average is <b>${fmtKg(plan.start)}</b> a day ${gradeMini(plan.start)} ${scoreOf(plan.start)}. Healthy is 6.8 kg or less (B), the 1.5 °C lifestyle budget for 2030. These steps are ordered by how much they cut.</p>
+      <p class="lede">Your day is <b>${fmtKg(plan.start)}</b> a day ${gradeMini(plan.start)} ${scoreOf(plan.start)}. Healthy is 6.8 kg or less (B), the 1.5 °C lifestyle budget for 2030. These steps are ordered by how much they cut.</p>
       <div style="margin-top:10px">${planHtml}</div>
       ${plan.steps.length || plan.start > HEALTHY ? result : ''}
     </div>
   </section>
   <section class="sec" aria-labelledby="lv-h"><div class="sec-h"><h2 id="lv-h">Biggest levers for you</h2><span class="aside">From your last ${sum.n} day${sum.n === 1 ? '' : 's'}</span></div>
-    <div class="levers">${big.length ? big.slice(0, 8).map(lever).join('') : '<p class="lede">Log a few days and fill in Profile to see your levers.</p>'}</div></section>
+    <div class="levers">${big.length ? big.slice(0, 8).map(lever).join('') : '<p class="lede">Add what you did and fill in Profile to see your levers.</p>'}</div></section>
   ${small.length ? `<section class="sec" aria-labelledby="sm-h"><div class="sec-h"><h2 id="sm-h">Small habits, honest numbers</h2></div>
     <p class="lede" style="margin-bottom:6px">Worth doing, but they move your score far less than the levers above.</p>
     <div class="card" style="padding:4px 16px"><div class="smalls">${small.map(a => `<div class="it"><b>${a.title}</b><span class="num">−${fmtYear(a.perYear)}</span><p>${a.why}</p></div>`).join('')}</div></div></section>` : ''}
@@ -2363,7 +2060,7 @@ const SECTIONS = [
   { id: 'money', l: 'Money', fn: sectionMoney },
 ];
 function syncText() {
-  if (S.example) return 'Example data. Nothing is saved until you start your daybook.';
+  if (S.example) return 'Example data. Nothing is saved until you calculate your own.';
   if (Cloud && Cloud.user) return 'Saved on this device and synced to your account.';
   if (Store.mode === 'db' && !Store.dbFailed) return 'Saved to your Claude account. Private to you and available on any device where you open this page.';
   if (!window.claude && (Store.mode === 'local' || Store.localOK)) return 'Saved on this device only. Nothing is sent anywhere. Back up now and then, and before you change phones.';
@@ -2599,12 +2296,12 @@ function renderSheet() {
     html = sheetFrame(`Your usual day: ${sec.l.toLowerCase()}`, `<div class="form">${sec.fn()}</div>`,
       `${s.step > 0 ? '<button class="btn" data-act="wiz-back">Back</button>' : '<button class="btn" data-act="wiz-skip">Later</button>'}<button class="btn btn-primary" data-act="wiz-next">${s.step === SECTIONS.length - 1 ? 'Finish' : 'Next'}</button>`, bar);
   } else if (s.kind === 'start') {
-    html = sheetFrame('Start your daybook?', `<p class="lede">The example day will be cleared. Then you'll set up your usual home, car, food, online habits and money, which takes about two minutes. Every day after that starts from your usual, and you log what was different.</p>`,
-      `<button class="btn" data-act="close-sheet">Keep looking</button><button class="btn btn-primary" data-act="start-own">Start my daybook</button>`);
+    html = sheetFrame('Calculate your footprint?', `<p class="lede">The example day will be cleared. Then you'll set up your usual home, car, food, online habits and money, which takes about two minutes. Then add anything else you did today, like a train trip or a takeaway.</p>`,
+      `<button class="btn" data-act="close-sheet">Keep looking</button><button class="btn btn-primary" data-act="start-own">Calculate mine</button>`);
   } else if (s.kind === 'reset') {
     const where = Cloud && Cloud.user ? ' from your account and every device' : Store.mode === 'db' ? ' from your Claude account and this browser' : '';
-    html = sheetFrame('Clear everything?', `<p class="lede">This deletes your profile and every logged day${where}. It can't be undone. Back up first if you might want it later.</p>`,
-      `<button class="btn" data-act="close-sheet">Cancel</button><button class="btn btn-danger" data-act="reset-confirm">Delete my data</button>`);
+    html = sheetFrame('Start again?', `<p class="lede">This clears your answers and everything you added, so you can work out a new result from scratch.</p>`,
+      `<button class="btn" data-act="close-sheet">Cancel</button><button class="btn btn-danger" data-act="reset-confirm">Reset</button>`);
   } else if (s.kind === 'signout') {
     const risky = Cloud && Cloud.hasUnsynced();
     html = sheetFrame('Sign out?', risky
@@ -3012,8 +2709,7 @@ document.addEventListener('click', async ev => {
     case 'reset': openSheet({ kind: 'reset' }); break;
     case 'reset-confirm':
       await Store.wipe();
-      S.example = true; S.profile = exampleProfile(); S.days = exampleDays(); S.profileAt = 0; S.date = todayKey(); bump();
-      closeSheet(); render(); toast('Everything cleared'); break;
+      closeSheet(); S.view = 'today'; startOwn(); toast('Cleared. Start again'); break;
     case 'reset-start': if (!guardExample()) openSheet({ kind: 'reset-start' }); break;
     case 'reset-start-confirm': {
       const u = usualAvg(p), t0 = todayKey();
@@ -3081,6 +2777,12 @@ document.addEventListener('focusin', ev => { const h = ev.target.closest && ev.t
 let _rz = 0;
 window.addEventListener('resize', () => { clearTimeout(_rz); _rz = setTimeout(() => { if (S.view === 'trends') drawTrend(); }, 150); });
 
+function pinToToday() {
+  if (S.example) return;
+  const t = todayKey(), ks = Object.keys(S.days).sort(), last = ks.length ? S.days[ks[ks.length - 1]] : null;
+  S.days = {}; if (last) { last.date = t; S.days[t] = last; }
+  S.profile.createdAt = t; S.date = t;
+}
 function boot() {
   const local = Store.readLocal();
   if (local && local.profile) {
@@ -3092,11 +2794,10 @@ function boot() {
     Store.mode = 'local'; S.sync = 'local';
   }
   const h = (location.hash || '').slice(1);
-  if (['today', 'improve', 'trends', 'profile'].includes(h)) S.view = h;
-  if (h === 'progress' || h === 'savings') S.view = 'trends';
+  if (['today', 'improve', 'profile'].includes(h)) S.view = h;
+  pinToToday(); if (!S.example) Store.writeLocal();
   S.lastToday = todayKey();
   const ensureStart = () => { if (!S.example && S.profile.setupDone && !S.profile.start) Store.saveProfile(); };
-  if (Cloud) Cloud.init();
   ensureStart();
   bump(); render();
   const wasExample = S.example;
@@ -3104,11 +2805,11 @@ function boot() {
     if (!ok) return;
     ensureStart();
     render(); if (S.sheet && S.sheet.kind !== 'start') renderSheet();
-    if (wasExample && !S.example) toast('Loaded your daybook');
+    
   }).catch(() => {});
   setInterval(() => {
     const t = todayKey();
-    if (t !== S.lastToday) { if (S.date === S.lastToday) S.date = t; S.lastToday = t; bump(); if (!S.sheet) render(); }
+    if (t !== S.lastToday) { S.lastToday = t; pinToToday(); if (!S.example) Store.writeLocal(); bump(); if (!S.sheet) render(); }
   }, 60000);
 }
 boot();
