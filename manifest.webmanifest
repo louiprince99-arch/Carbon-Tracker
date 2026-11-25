@@ -1,6 +1,6 @@
 {
-  "name": "Carbon Daybook",
-  "short_name": "Daybook",
+  "name": "Carbon Tracker",
+  "short_name": "Carbon",
   "description": "Log your day, see your carbon rating from A to G, and find the changes that matter most.",
   "id": "/",
   "start_url": "/",

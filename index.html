@@ -7,13 +7,13 @@
 <meta name="theme-color" content="#0C110F" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Daybook">
+<meta name="apple-mobile-web-app-title" content="Carbon">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
-<title>Carbon Daybook</title>
+<title>Carbon Tracker</title>
 <meta name="description" content="Log your day, see your carbon rating from A to G, and find the changes that matter most.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1658,7 +1658,7 @@ function renderTop() {
   const titles = { today: 'Your result', improve: 'Improve', profile: 'Profile' };
   const right = S.example ? `<span class="top-title">${titles[S.view] || ''}</span>`
     : `<button class="btn btn-sm" data-act="reset" aria-label="Reset and start again">${ICON.reset || ''}Reset</button>`;
-  $('#top').innerHTML = `<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Carbon Daybook</span></div>${right}`;
+  $('#top').innerHTML = `<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Carbon Tracker</span></div>${right}`;
 }
 function renderTabs() {
   const t = (id, label, icon) => `<button class="tab" data-act="tab" data-view="${id}" ${S.view === id ? 'aria-current="page"' : ''}>${ICON[icon]}<span>${label}</span></button>`;

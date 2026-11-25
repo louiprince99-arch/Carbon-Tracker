@@ -1,4 +1,4 @@
-# Carbon Daybook
+# Carbon Tracker
 
 A one-off carbon calculator. Answer a few questions about your home, travel, food, online habits and money, add anything else you did today, and get an A–G rating with the changes that would cut it most. **Reset** (top right) clears everything and starts again.
 
